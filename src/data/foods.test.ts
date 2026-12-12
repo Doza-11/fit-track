@@ -86,6 +86,16 @@ describe('seed food database', () => {
     for (const f of branded) expect(f.brand!.trim()).not.toBe('')
   })
 
+  it('covers Gujarati, Rajasthani, South Indian, Punjabi and packaged additions', () => {
+    for (const id of [
+      'dal-bati-churma', 'bati', 'magaj', 'pani-puri', 'bateta-bhungra', 'khaman-dhokla', 'khakhra',
+      'mysore-masala-dosa', 'neer-dosa', 'chole-bhature', 'sarson-ka-saag', 'paneer-tikka',
+      'lays-magic-masala', 'bingo-mad-angles', 'yogabar-protein-muesli', 'dairy-milk', 'oreo',
+    ]) {
+      expect(SEED_FOODS.some((f) => f.id === id), id).toBe(true)
+    }
+  })
+
   it('covers the regional additions', () => {
     for (const id of ['thepla', 'jowar-bhakri', 'undhiyu', 'khandvi', 'puran-poli', 'egg-bhurji']) {
       expect(SEED_FOODS.some((f) => f.id === id), id).toBe(true)

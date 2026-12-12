@@ -16,7 +16,7 @@ npm run build      # production build into dist/
 | Area | Capability |
 | --- | --- |
 | Dashboard | Calorie ring, macro progress, burn/water/steps/weight tiles, time-of-day suggestion, meal and workout status |
-| Food | 218-food seeded database with search, serving/quantity selection, custom foods, saved meals, repeat-a-meal, per-item editing |
+| Food | 324-food built-in database (Gujarati, Rajasthani, South Indian, Punjabi and popular packaged snacks) with search, serving/quantity selection, custom foods, saved meals, repeat-a-meal, per-item editing |
 | Workouts | 83 exercises, set/rep/weight logging, cardio duration & distance, MET-based burn estimates, routines, personal records |
 | Goals | BMR/TDEE onboarding, recommended calorie and macro targets, manual override, water and step targets |
 | Suggestions | Rule engine keyed to intake, remaining calories, protein, activity, hydration and time of day |
@@ -67,7 +67,7 @@ Business logic is fully separated from presentation. Nothing in `src/pages` or
 ```
 src/
 ├── types/         Domain models (User, Food, Meal, Workout, …)
-├── data/          Seeded foods (130) and exercises (83)
+├── data/          Seeded foods (324) and exercises (83)
 ├── utils/         calculations.ts — pure BMR/TDEE/macro/trend maths; date.ts
 ├── services/      idb.ts, repository.ts, foodRepository.ts,
 │                  exerciseRepository.ts, suggestions.ts, insights.ts,
