@@ -17,7 +17,7 @@ import { DEFAULT_REMINDERS, applyReminders, sortReminders } from '@/services/not
 import { DEFAULT_NOTIFICATION_PREFS } from '@/services/smartNotifications'
 import { today as todayFn } from '@/utils/date'
 import {
-  EMPTY_NUTRIENTS, caloriesFromSteps, calculateRemainingCalories,
+  DEFAULT_SLEEP, EMPTY_NUTRIENTS, caloriesFromSteps, calculateRemainingCalories, defaultLifestyle,
   estimateWorkoutCalories, recommendTargets, sumNutrients,
 } from '@/utils/calculations'
 
@@ -169,6 +169,8 @@ export const useStore = create<StoreState>((set, get) => ({
       heightCm: input.heightCm,
       weightKg: input.weightKg,
       activityLevel: input.activityLevel,
+      lifestyle: defaultLifestyle(input.activityLevel),
+      sleep: { ...DEFAULT_SLEEP },
       goal: {
         type: input.goalType,
         targetWeightKg: input.targetWeightKg,
@@ -636,6 +638,8 @@ function withDefaults(p: UserProfile): UserProfile {
   return {
     ...p,
     notifications: { ...DEFAULT_NOTIFICATION_PREFS, ...(p.notifications ?? {}) },
+    lifestyle: p.lifestyle ?? defaultLifestyle(p.activityLevel),
+    sleep: p.sleep ?? { ...DEFAULT_SLEEP },
   }
 }
 

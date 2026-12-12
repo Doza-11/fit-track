@@ -6,7 +6,7 @@ import {
   scaleNutrients, sumNutrients, estimate1RM, workoutVolume, calculateStreak,
   percentChange, projectGoalDays, cmToFtIn, ftInToCm, kgToLb, lbToKg, bmi,
   calorieAdherence, recommendTargets, defaultWeeklyRate, EMPTY_NUTRIENTS,
-  calculateFiberTarget, proteinPerKg, metFromCalories,
+  calculateFiberTarget, proteinPerKg, metFromCalories, calculateEnergyBalance,
 } from './calculations'
 import type { Exercise, Nutrients, WeightEntry, WorkoutExercise, DailySummary } from '@/types'
 
@@ -410,5 +410,89 @@ describe('metFromCalories', () => {
     expect(metFromCalories(10, 60, 80)).toBe(1)
     expect(metFromCalories(0, 30, 75)).toBe(0)
     expect(metFromCalories(200, 0, 75)).toBe(0)
+  })
+})
+
+describe('calculateEnergyBalance', () => {
+  // Mifflin–St Jeor: 10×75 + 6.25×178 − 5×30 + 5 = 1,717.5 → 1,718 kcal BMR.
+  const person = {
+    weightKg: 75, heightCm: 178, age: 30, sex: 'male' as const,
+    activityLevel: 'moderate' as const, lifestyle: 'sitting' as const,
+    sleep: { bedtime: '23:00', wake: '07:00' },
+  }
+  const day = (over: Partial<DailySummary> = {}): DailySummary => ({
+    date: '2026-12-10', caloriesConsumed: 2000, caloriesBurned: 0, calorieTarget: 2200, remaining: 200,
+    macros: { ...EMPTY_NUTRIENTS }, macroTargets: { protein: 130, carbs: 250, fat: 70 },
+    waterMl: 0, waterTargetMl: 2500, steps: 0, stepTarget: 8000, meals: [], workouts: [], hasAnyEntry: true,
+    ...over,
+  })
+  const NOW = new Date(2026, 11, 12, 12, 0) // noon on 12 Dec
+  const steps = (n: number) => Math.round(n * 0.04 * 75 / 70)
+
+  it('splits a past day into sleep, awake rest, daily life and digestion', () => {
+    const b = calculateEnergyBalance({ summary: day(), profile: person, now: NOW })
+    expect(b.dayFraction).toBe(1)
+    expect(b.sleepHours).toBe(8)
+    expect(b.burned.sleep).toBe(Math.round((1718 / 1440) * 0.95 * 480)) // 544
+    expect(b.burned.resting).toBe(Math.round((1718 / 1440) * 960)) // 1,145
+    // Sitting: 15% of BMR, of which 4,000 typical steps are the walking part.
+    expect(b.burned.dailyLife).toBe(Math.round(1718 * 0.15))
+    expect(b.burned.dailyLifeFromSteps).toBe(false)
+    expect(b.burned.digestion).toBe(200)
+    expect(b.net).toBe(2000 - b.burned.total)
+    expect(b.fullDayBurn).toBe(b.burned.total)
+  })
+
+  it('replaces typical walking with logged steps', () => {
+    const base = calculateEnergyBalance({ summary: day(), profile: person, now: NOW })
+    const active = calculateEnergyBalance({ summary: day({ steps: 12000 }), profile: person, now: NOW })
+    expect(active.burned.dailyLifeFromSteps).toBe(true)
+    expect(active.burned.dailyLife - base.burned.dailyLife).toBeCloseTo(steps(12000) - steps(4000), -1)
+    const quiet = calculateEnergyBalance({ summary: day({ steps: 1000 }), profile: person, now: NOW })
+    expect(quiet.burned.dailyLife).toBeLessThan(base.burned.dailyLife)
+  })
+
+  it('scales daily life with the routine', () => {
+    const sit = calculateEnergyBalance({ summary: day(), profile: person, now: NOW }).burned.dailyLife
+    const physical = calculateEnergyBalance({ summary: day(), profile: { ...person, lifestyle: 'physical' }, now: NOW }).burned.dailyLife
+    expect(physical).toBe(Math.round(1718 * 0.6))
+    expect(physical).toBeGreaterThan(sit * 3)
+  })
+
+  it('adds completed workouts only', () => {
+    const w = { id: 'w', date: '2026-12-10', name: 'Run', exercises: [], durationMin: 30, caloriesBurned: 320, inProgress: false, startedAt: 0 }
+    const b = calculateEnergyBalance({ summary: day({ workouts: [w, { ...w, id: 'x', inProgress: true }] }), profile: person, now: NOW })
+    expect(b.burned.workouts).toBe(320)
+  })
+
+  it('counts only the elapsed part of today, split by the sleep window', () => {
+    const b = calculateEnergyBalance({ summary: day({ date: '2026-12-12', caloriesConsumed: 600 }), profile: person, now: NOW })
+    expect(b.dayFraction).toBe(0.5)
+    // Midnight–07:00 asleep (420 min), 07:00–12:00 awake (300 min).
+    expect(b.burned.sleep).toBe(Math.round((1718 / 1440) * 0.95 * 420))
+    expect(b.burned.resting).toBe(Math.round((1718 / 1440) * 300))
+    expect(b.net).toBe(600 - b.burned.total)
+    expect(b.fullDayBurn).toBeGreaterThan(b.burned.total)
+  })
+
+  it('handles sleep windows that do not cross midnight', () => {
+    const b = calculateEnergyBalance({
+      summary: day(), profile: { ...person, sleep: { bedtime: '01:00', wake: '08:30' } }, now: NOW,
+    })
+    expect(b.sleepHours).toBe(7.5)
+  })
+
+  it('defaults routine and sleep for older profiles', () => {
+    const { lifestyle: _l, sleep: _s, ...older } = person
+    const b = calculateEnergyBalance({ summary: day(), profile: older, now: NOW })
+    expect(b.sleepHours).toBe(8)
+    // moderate activity → "sitting and moving": 30% of BMR.
+    expect(b.burned.dailyLife).toBe(Math.round(1718 * 0.3))
+  })
+
+  it('uses the weight logged that day when there is one', () => {
+    const lighter = calculateEnergyBalance({ summary: day(), profile: person, now: NOW })
+    const heavier = calculateEnergyBalance({ summary: day({ weightKg: 85 }), profile: person, now: NOW })
+    expect(heavier.burned.total).toBeGreaterThan(lighter.burned.total)
   })
 })

@@ -25,6 +25,15 @@ export type ActivityLevel =
   | 'active'
   | 'very_active'
 
+/** Non-exercise day-to-day movement: job, chores, getting around. */
+export type Lifestyle = 'sitting' | 'mixed' | 'standing' | 'physical'
+
+/** Usual sleep window, local "HH:MM"; bedtime may be after midnight. */
+export interface SleepSchedule {
+  bedtime: string
+  wake: string
+}
+
 export type GoalType = 'lose' | 'maintain' | 'gain' | 'build_muscle'
 
 export type WeightUnit = 'kg' | 'lb'
@@ -65,6 +74,10 @@ export interface UserProfile {
   /** Most recent known weight; kept in sync with the latest WeightEntry. */
   weightKg: number
   activityLevel: ActivityLevel
+  /** Day-to-day (non-exercise) movement. Optional: older profiles get a default from `activityLevel`. */
+  lifestyle?: Lifestyle
+  /** Usual sleep window. Optional: defaults to 23:00–07:00. */
+  sleep?: SleepSchedule
   goal: Goal
   /** Daily kcal target actually in use (may be user-overridden). */
   calorieTarget: number

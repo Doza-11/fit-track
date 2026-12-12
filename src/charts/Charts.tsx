@@ -206,6 +206,110 @@ export function BarChart({
   )
 }
 
+// ── Balance chart (diverging bars) ──────────────────────────────────────────
+
+/**
+ * Bars that grow up from a zero line for positive values and down for
+ * negative ones — for a daily energy balance (surplus above, deficit below).
+ * `colorFor` lets the caller colour each bar by whether it helps their goal.
+ */
+export function BalanceChart({
+  points, height = 190, unit = '', colorFor, describe,
+}: {
+  points: Point[]
+  height?: number
+  unit?: string
+  colorFor: (value: number) => string
+  /** Tooltip / screen-reader wording for a value, e.g. "420 kcal deficit". */
+  describe: (value: number) => string
+}) {
+  const [active, setActive] = useState<number | null>(null)
+  const values = points.filter((p) => !p.empty).map((p) => Math.abs(p.value))
+  const max = niceMax(Math.max(...values, 1) * 1.1)
+  const nth = Math.max(1, Math.ceil(points.length / 8))
+
+  if (points.length === 0) return <NoData height={height} />
+
+  const gap = points.length > 20 ? 1 : points.length > 10 ? 2 : 4
+  const plotH = height - PAD.top - PAD.bottom
+  const half = plotH / 2
+
+  return (
+    <div className="relative w-full select-none" style={{ height }}>
+      <svg className="absolute inset-0 w-full h-full" preserveAspectRatio="none" aria-hidden="true">
+        {[0, 0.5, 1].map((f) => (
+          <line
+            key={f}
+            x1={PAD.left} x2="100%" y1={PAD.top + plotH * f} y2={PAD.top + plotH * f}
+            stroke="rgb(var(--c-line))" strokeWidth={f === 0.5 ? 1.5 : 1}
+          />
+        ))}
+      </svg>
+
+      <div
+        className="absolute left-0 flex flex-col justify-between text-[10px] text-faint tabular-nums"
+        style={{ top: PAD.top - 5, height: plotH + 10, width: PAD.left - 4 }}
+      >
+        <span className="text-right">+{fmt(max)}</span>
+        <span className="text-right">0</span>
+        <span className="text-right">−{fmt(max)}</span>
+      </div>
+
+      <div
+        className="absolute flex"
+        style={{ left: PAD.left, right: PAD.right, top: PAD.top, height: plotH, gap }}
+      >
+        {points.map((p, i) => {
+          const h = p.empty ? 0 : Math.max(2, (Math.abs(p.value) / max) * half)
+          const up = p.value >= 0
+          const isActive = active === i
+          return (
+            <button
+              key={`${p.label}-${i}`}
+              className="relative flex-1 h-full min-w-0 focusable rounded"
+              onClick={() => setActive(isActive ? null : i)}
+              onMouseEnter={() => setActive(i)}
+              onMouseLeave={() => setActive(null)}
+              aria-label={`${p.label}: ${p.empty ? 'no data' : describe(p.value)}`}
+            >
+              {isActive && !p.empty && <Tooltip>{p.label} · {describe(p.value)}</Tooltip>}
+              {!p.empty && (
+                <div
+                  className="absolute inset-x-0 transition-all duration-500"
+                  style={{
+                    height: h,
+                    ...(up ? { bottom: half, borderRadius: '3px 3px 0 0' } : { top: half, borderRadius: '0 0 3px 3px' }),
+                    background: colorFor(p.value),
+                    opacity: active === null || isActive ? 1 : 0.55,
+                  }}
+                />
+              )}
+            </button>
+          )
+        })}
+      </div>
+
+      <div
+        className="absolute text-[10px] text-faint"
+        style={{ left: PAD.left, right: PAD.right, bottom: 2, height: 14 }}
+      >
+        {points.map((p, i) => (
+          i % nth === 0 ? (
+            <span
+              key={`${p.label}-x-${i}`}
+              className="absolute -translate-x-1/2 whitespace-nowrap"
+              style={{ left: `${((i + 0.5) / points.length) * 100}%` }}
+            >
+              {p.label}
+            </span>
+          ) : null
+        ))}
+      </div>
+      {unit && <span className="sr-only">Values in {unit}</span>}
+    </div>
+  )
+}
+
 // ── Line chart ──────────────────────────────────────────────────────────────
 
 export function LineChart({

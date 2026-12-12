@@ -6,7 +6,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import type {
-  ActivityLevel, GoalType, HeightUnit, ReminderKind, Sex, ThemePref, WeightUnit,
+  ActivityLevel, GoalType, HeightUnit, Lifestyle, ReminderKind, Sex, ThemePref, WeightUnit,
 } from '@/types'
 import { useStore } from '@/store/useStore'
 import { useLogSheets } from '@/hooks/useLogSheets'
@@ -16,8 +16,8 @@ import {
 } from '@/components/ui'
 import { ChevronLeft, TrashIcon } from '@/components/icons'
 import {
-  ACTIVITY_LABELS, GOAL_LABELS, calculateMacroTargets, cmToFtIn, displayWeight,
-  ftInToCm, kgToLb, lbToKg, recommendTargets,
+  ACTIVITY_LABELS, DEFAULT_SLEEP, GOAL_LABELS, LIFESTYLE_LABELS, calculateMacroTargets, cmToFtIn,
+  defaultLifestyle, displayWeight, ftInToCm, kgToLb, lbToKg, minutesAsleep, recommendTargets,
 } from '@/utils/calculations'
 import { formatDate, formatTime12h } from '@/utils/date'
 import {
@@ -75,7 +75,11 @@ function PersonalSection() {
   const [heightCm, setHeightCm] = useState(profile.heightCm)
   const [weightKg, setWeightKg] = useState(profile.weightKg)
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>(profile.activityLevel)
+  const [lifestyle, setLifestyle] = useState<Lifestyle>(profile.lifestyle ?? defaultLifestyle(profile.activityLevel))
+  const [bedtime, setBedtime] = useState(profile.sleep?.bedtime ?? DEFAULT_SLEEP.bedtime)
+  const [wake, setWake] = useState(profile.sleep?.wake ?? DEFAULT_SLEEP.wake)
   const [saving, setSaving] = useState(false)
+  const sleepHours = Math.round((minutesAsleep({ bedtime, wake }) / 60) * 10) / 10
 
   const wUnit = profile.units.weight
   const { ft, inches } = cmToFtIn(heightCm)
@@ -85,6 +89,7 @@ function PersonalSection() {
       : !(age >= 13 && age <= 100) ? 'Age must be between 13 and 100.'
       : !(heightCm >= 100 && heightCm <= 250) ? 'Height must be between 100 and 250 cm.'
       : !(weightKg >= 30 && weightKg <= 300) ? 'Weight must be between 30 and 300 kg.'
+      : !(sleepHours >= 3 && sleepHours <= 14) ? 'Sleep should be between 3 and 14 hours.'
       : null
 
   const preview = useMemo(() => recommendTargets({
@@ -94,7 +99,7 @@ function PersonalSection() {
   const save = async () => {
     if (error) { toast(error); return }
     setSaving(true)
-    await updateProfile({ name: name.trim(), age, sex, heightCm, activityLevel })
+    await updateProfile({ name: name.trim(), age, sex, heightCm, activityLevel, lifestyle, sleep: { bedtime, wake } })
     // Weight changes go through the log so history and charts stay consistent.
     if (Math.abs(weightKg - profile.weightKg) > 0.01) {
       await logWeight(new Date().toISOString().slice(0, 10), weightKg)
@@ -143,7 +148,8 @@ function PersonalSection() {
       </Card>
 
       <Card className="mb-3">
-        <p className="label mb-2">Activity level</p>
+        <p className="label mb-1">Exercise level</p>
+        <p className="text-[11.5px] text-faint mb-2 leading-snug">Used to recommend your daily food target.</p>
         <div className="space-y-1.5">
           {(Object.keys(ACTIVITY_LABELS) as ActivityLevel[]).map((l) => (
             <button
@@ -157,6 +163,43 @@ function PersonalSection() {
             </button>
           ))}
         </div>
+      </Card>
+
+      <Card className="mb-3">
+        <p className="label mb-1">Daily routine</p>
+        <p className="text-[11.5px] text-faint mb-2 leading-snug">
+          How much you move outside workouts — it sets the “daily life” part of your calorie burn.
+          Logged steps replace the typical walking for your routine.
+        </p>
+        <div className="space-y-1.5">
+          {(Object.keys(LIFESTYLE_LABELS) as Lifestyle[]).map((l) => (
+            <button
+              key={l}
+              onClick={() => setLifestyle(l)}
+              className={`w-full text-left rounded-xl border px-3 py-2.5 transition focusable
+                ${lifestyle === l ? 'border-brand bg-brand/8' : 'border-line'}`}
+            >
+              <span className="block text-[14px] font-medium">{LIFESTYLE_LABELS[l].title}</span>
+              <span className="block text-[11.5px] text-muted">{LIFESTYLE_LABELS[l].detail}</span>
+            </button>
+          ))}
+        </div>
+      </Card>
+
+      <Card className="mb-3">
+        <p className="label mb-1">Usual sleep</p>
+        <p className="text-[11.5px] text-faint mb-3 leading-snug">
+          Your body burns a little less while asleep, so these times shape the “sleep” part of your burn.
+        </p>
+        <div className="grid grid-cols-2 gap-2.5">
+          <Field label="Bedtime">
+            <input type="time" className="field" value={bedtime} onChange={(e) => setBedtime(e.target.value)} />
+          </Field>
+          <Field label="Wake up">
+            <input type="time" className="field" value={wake} onChange={(e) => setWake(e.target.value)} />
+          </Field>
+        </div>
+        <p className="text-[12px] text-muted -mt-1">About <strong className="text-ink">{sleepHours} hours</strong> of sleep a night.</p>
       </Card>
 
       {!profile.calorieTargetIsCustom && preview.calories !== profile.calorieTarget && (

@@ -3,17 +3,19 @@
  * Every series is computed from real logged data; unlogged days render as
  * gaps rather than zeroes so averages aren't visually misleading.
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useStore, selectDailySummary } from '@/store/useStore'
 import {
-  BarChart, ChartLegend, DonutChart, LineChart, targetStatus, type Point, type TargetGoal,
+  BalanceChart, BarChart, ChartLegend, DonutChart, LineChart, targetStatus, type Point, type TargetGoal,
 } from '@/charts/Charts'
+import { BURN_PARTS, balanceLabel, balanceTone } from '@/components/EnergyBalanceCard'
 import { Card, EmptyState, Field, Screen, Sheet } from '@/components/ui'
 import { InfoIcon, SparkIcon } from '@/components/icons'
 import { calculatePeriodStats, generateInsights } from '@/services/insights'
 import {
   calculateWeightTrend, calorieAdherence, displayWeight, projectGoalDays, round, workoutSplit,
-  calculateFiberTarget,
+  calculateFiberTarget, calculateEnergyBalance, type EnergyBalance,
 } from '@/utils/calculations'
 import {
   addDays, dateRange, daysBetween, formatDate, lastNDays, today,
@@ -30,6 +32,16 @@ const PERIOD_LABELS: Record<Period, string> = {
 export function AnalyticsPage() {
   const [period, setPeriod] = useState<Period>('7')
   const [tab, setTab] = useState<Tab>('nutrition')
+  // Home's "Trend" link opens Analytics on the energy balance chart.
+  const [params] = useSearchParams()
+  const focus = params.get('focus')
+  useEffect(() => {
+    if (focus !== 'balance') return
+    setTab('nutrition')
+    const t = window.setTimeout(() =>
+      document.getElementById('energy-balance')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120)
+    return () => window.clearTimeout(t)
+  }, [focus])
   const [customOpen, setCustomOpen] = useState(false)
   const [custom, setCustom] = useState<{ from: LocalDate; to: LocalDate }>(
     () => ({ from: addDays(today(), -13), to: today() }),
@@ -180,11 +192,11 @@ function Stat({ label, value, unit }: { label: string; value: React.ReactNode; u
   )
 }
 
-function ChartCard({ title, note, children }: {
-  title: string; note?: string; children: React.ReactNode
+function ChartCard({ title, note, children, id }: {
+  title: string; note?: string; children: React.ReactNode; id?: string
 }) {
   return (
-    <Card className="mb-3">
+    <Card className="mb-3 scroll-mt-4" id={id}>
       <h3 className="text-[14px] font-semibold mb-3">{title}</h3>
       {children}
       {note && (
@@ -230,6 +242,102 @@ function NutrientChart({ title, color, goal, points, target, average, note, heig
   )
 }
 
+/**
+ * Daily energy balance (eaten − burned) over the period, with averages, the
+ * burn broken into its parts, and the weight change that balance implies
+ * next to the weight change actually logged.
+ */
+function EnergyBalanceCard({ days, labelFor, weightChangeKg }: {
+  days: Days; labelFor: LabelFn; weightChangeKg: number | null
+}) {
+  const profile = useStore((s) => s.profile)!
+  const goal = profile.goal.type
+  const todayDate = today()
+
+  // Days with no food logged are gaps: counting them would show a huge,
+  // meaningless "deficit" for a day the user simply didn't track.
+  const rows = days.map((d) => ({
+    d, b: d.caloriesConsumed > 0 ? calculateEnergyBalance({ summary: d, profile }) : null,
+  }))
+  const logged = rows.filter((r): r is { d: Days[number]; b: EnergyBalance } => r.b !== null)
+  const points: Point[] = rows.map(({ d, b }) => ({ label: labelFor(d.date), value: b?.net ?? 0, empty: !b }))
+
+  const avg = (f: (b: EnergyBalance) => number) =>
+    logged.length ? Math.round(logged.reduce((t, r) => t + f(r.b), 0) / logged.length) : 0
+  const totalNet = logged.reduce((t, r) => t + r.b.net, 0)
+  const impliedKg = Math.round((totalNet / 7700) * 10) / 10
+  const toneColor = (net: number) => {
+    const t = balanceTone(net, goal)
+    return t === 'good' ? 'rgb(var(--c-success))' : t === 'off' ? 'rgb(var(--c-burn))' : 'rgb(var(--c-brand))'
+  }
+  const describe = (net: number) =>
+    `${net > 0 ? '+' : ''}${Math.round(net).toLocaleString()} kcal ${balanceLabel(net)}`
+  const parts = BURN_PARTS.map((p) => ({ ...p, value: avg((b) => b.burned[p.key]) }))
+  const avgBurned = avg((b) => b.burned.total)
+  const includesToday = logged.some((r) => r.d.date === todayDate)
+  const goodWord = goal === 'lose' ? 'deficit' : goal === 'maintain' ? 'near balance' : 'surplus'
+
+  return (
+    <ChartCard
+      id="energy-balance"
+      title="Energy balance"
+      note={`Eaten minus burned (resting + digestion + movement + workouts). Bars below the line are a deficit, above a surplus; green means it helps your goal. 7,700 kcal ≈ 1 kg.${includesToday ? ' Today counts only the hours so far.' : ''}`}
+    >
+      {logged.length === 0 ? (
+        <p className="text-[13px] text-muted py-6 text-center">Log some food to see your daily balance.</p>
+      ) : (
+        <>
+          <BalanceChart points={points} colorFor={toneColor} describe={describe} unit="kcal" />
+
+          <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-line/70 text-center">
+            <div>
+              <p className="text-[11.5px] text-muted">Avg eaten</p>
+              <p className="text-[16px] font-bold tabular-nums">{avg((b) => b.eaten).toLocaleString()}</p>
+            </div>
+            <div>
+              <p className="text-[11.5px] text-muted">Avg burned</p>
+              <p className="text-[16px] font-bold tabular-nums">{avgBurned.toLocaleString()}</p>
+            </div>
+            <div>
+              <p className="text-[11.5px] text-muted">Avg {balanceLabel(avg((b) => b.net))}</p>
+              <p className="text-[16px] font-bold tabular-nums" style={{ color: toneColor(avg((b) => b.net)) }}>
+                {avg((b) => b.net) > 0 ? '+' : ''}{avg((b) => b.net).toLocaleString()}
+              </p>
+            </div>
+          </div>
+
+          <p className="text-[11.5px] text-muted mt-3 mb-1.5">Where the burn comes from (daily average)</p>
+          <div className="flex h-2 rounded-full overflow-hidden bg-raised mb-2" aria-hidden="true">
+            {parts.map((p) => (
+              <div key={p.key} style={{ width: `${(p.value / Math.max(1, avgBurned)) * 100}%`, background: p.color }} />
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1 mb-3">
+            {parts.map((p) => (
+              <div key={p.key} className="flex items-center gap-2 text-[12px]">
+                <span className="w-2 h-2 rounded-full shrink-0" style={{ background: p.color }} />
+                <span className="text-muted flex-1 truncate">{p.label}</span>
+                <span className="tabular-nums font-semibold">{p.value.toLocaleString()}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="text-[12px] text-muted bg-raised rounded-xl px-3 py-2.5 leading-relaxed">
+            Over {logged.length} logged day{logged.length === 1 ? '' : 's'}: a total{' '}
+            <strong className="text-ink">{describe(totalNet)}</strong>, which on its own works out to about{' '}
+            <strong className="text-ink">{impliedKg > 0 ? '+' : ''}{impliedKg} kg</strong>.
+            {weightChangeKg !== null && (
+              <> Your logged weight changed by <strong className="text-ink">{weightChangeKg > 0 ? '+' : ''}{weightChangeKg} kg</strong> — day-to-day water shifts make short periods noisy.</>
+            )}
+            {weightChangeKg === null && <> Log your weight to compare it with what actually happened.</>}
+            {' '}Days in a {goodWord}: <strong className="text-ink">{logged.filter((r) => balanceTone(r.b.net, goal) === 'good').length}</strong> of {logged.length}.
+          </div>
+        </>
+      )}
+    </ChartCard>
+  )
+}
+
 type Days = ReturnType<typeof selectDailySummary>[]
 type LabelFn = (d: LocalDate) => string
 type Stats = ReturnType<typeof calculatePeriodStats>
@@ -260,6 +368,8 @@ function NutritionTab({ days, labelFor, stats }: { days: Days; labelFor: LabelFn
 
   return (
     <>
+      <EnergyBalanceCard days={days} labelFor={labelFor} weightChangeKg={stats.weightChangeKg} />
+
       <ChartCard
         title="Daily calories"
         note={`Dashed line is your target of ${target.toLocaleString()} kcal. Bars above it are shown in orange. Grey bars are days with nothing logged.`}

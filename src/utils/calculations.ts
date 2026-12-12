@@ -6,11 +6,11 @@
  * Every burn figure is an *estimate*; the UI must label it as such.
  */
 import type {
-  ActivityLevel, DailySummary, Exercise, GoalType, Intensity, LocalDate,
-  MacroTargets, Meal, Nutrients, Sex, UserProfile, WeightEntry, Workout,
+  ActivityLevel, DailySummary, Exercise, GoalType, Intensity, Lifestyle, LocalDate,
+  MacroTargets, Meal, Nutrients, Sex, SleepSchedule, UserProfile, WeightEntry, Workout,
   WorkoutExercise,
 } from '@/types'
-import { daysBetween, fromLocalDate } from './date'
+import { daysBetween, fromLocalDate, toLocalDate } from './date'
 
 export const EMPTY_NUTRIENTS: Nutrients = {
   calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sugar: 0,
@@ -336,6 +336,153 @@ export function estimate1RM(weightKg: number, reps: number): number {
 export function caloriesFromSteps(steps: number, weightKg: number): number {
   // ~0.04 kcal per step for a 70 kg adult, scaled linearly by bodyweight.
   return Math.round(steps * 0.04 * (weightKg / 70))
+}
+
+// ── Energy balance ──────────────────────────────────────────────────────────
+
+/** Labels for the day-to-day (non-exercise) movement setting. */
+export const LIFESTYLE_LABELS: Record<Lifestyle, { title: string; detail: string }> = {
+  sitting: { title: 'Mostly sitting', detail: 'Desk job, studying, driving' },
+  mixed: { title: 'Sitting and moving', detail: 'Some walking, errands, housework' },
+  standing: { title: 'On my feet a lot', detail: 'Teaching, retail, nursing, cooking' },
+  physical: { title: 'Physical work', detail: 'Construction, farming, warehouse' },
+}
+
+/**
+ * Non-exercise movement for a whole day, as a share of BMR, and the walking
+ * that typically comes with it. Workouts are logged separately, so these
+ * cover only everyday life — standing, chores, getting around.
+ */
+const LIFESTYLE = {
+  sitting: { share: 0.15, typicalSteps: 4000 },
+  mixed: { share: 0.3, typicalSteps: 7000 },
+  standing: { share: 0.45, typicalSteps: 10000 },
+  physical: { share: 0.6, typicalSteps: 12000 },
+} satisfies Record<Lifestyle, { share: number; typicalSteps: number }>
+
+/** Best guess for profiles saved before the lifestyle setting existed. */
+export function defaultLifestyle(activity: ActivityLevel): Lifestyle {
+  if (activity === 'sedentary') return 'sitting'
+  if (activity === 'very_active') return 'physical'
+  return 'mixed'
+}
+
+export const DEFAULT_SLEEP: SleepSchedule = { bedtime: '23:00', wake: '07:00' }
+
+/** Metabolism while asleep runs a little below BMR. */
+const SLEEP_RATE = 0.95
+/** Digesting food costs roughly a tenth of its energy. */
+const DIGESTION_SHARE = 0.1
+
+const toMinutes = (hhmm: string) => {
+  const [h, m] = hhmm.split(':').map(Number)
+  return ((h || 0) * 60 + (m || 0)) % 1440
+}
+
+/** Minutes asleep within [0, upTo) of a day, for a window that may wrap midnight. */
+export function minutesAsleep(sleep: SleepSchedule, upTo = 1440): number {
+  const bed = toMinutes(sleep.bedtime)
+  const wake = toMinutes(sleep.wake)
+  if (bed === wake) return 0
+  const overlap = (a: number, b: number) => Math.max(0, Math.min(b, upTo) - Math.max(a, 0))
+  return bed < wake ? overlap(bed, wake) : overlap(0, wake) + overlap(bed, 1440)
+}
+
+export interface EnergyBalance {
+  eaten: number
+  burned: {
+    /** BMR while asleep, from the usual sleep window. */
+    sleep: number
+    /** BMR while awake. */
+    resting: number
+    /** Everyday movement: the routine estimate, with logged steps in place of typical walking. */
+    dailyLife: number
+    dailyLifeFromSteps: boolean
+    /** Thermic effect of food: ~10% of what was eaten. */
+    digestion: number
+    /** Completed workouts. */
+    workouts: number
+    total: number
+  }
+  /** eaten − burned. Negative is a deficit, positive a surplus. */
+  net: number
+  /** What `burned.total` will be by midnight if nothing else is logged. */
+  fullDayBurn: number
+  /** Share of the day counted: 1 for past days, the elapsed share for today. */
+  dayFraction: number
+  /** Hours of sleep the day assumes. */
+  sleepHours: number
+}
+
+/**
+ * Calories in versus calories out for one day.
+ *
+ * Burn is built up from parts, all from the user's own body and routine:
+ *  - Sleep: BMR × 0.95 for the hours in the usual sleep window.
+ *  - Awake at rest: BMR for the remaining hours.
+ *  - Daily life: non-exercise movement from the lifestyle setting. Logged
+ *    steps replace the walking typical for that routine, so an active day
+ *    raises it and a quiet one lowers it.
+ *  - Digestion: ~10% of food eaten.
+ *  - Workouts: as logged.
+ *
+ * BMR comes from Mifflin–St Jeor (height, weight, age, sex), using the weight
+ * logged that day when there is one. For today only the elapsed part of the
+ * day is counted — sleep and awake time split by the clock — so the balance
+ * at 9am reflects the morning rather than a whole day's burn.
+ */
+export function calculateEnergyBalance({ summary, profile, now = new Date() }: {
+  summary: DailySummary
+  profile: Pick<UserProfile, 'weightKg' | 'heightCm' | 'age' | 'sex' | 'activityLevel' | 'lifestyle' | 'sleep'>
+  now?: Date
+}): EnergyBalance {
+  const weightKg = summary.weightKg ?? profile.weightKg
+  const bmr = calculateBMR({ weightKg, heightCm: profile.heightCm, age: profile.age, sex: profile.sex })
+  const perMinute = bmr / 1440
+  const sleep = profile.sleep ?? DEFAULT_SLEEP
+  const routine = LIFESTYLE[profile.lifestyle ?? defaultLifestyle(profile.activityLevel)]
+
+  const today = toLocalDate(now)
+  const elapsed = summary.date < today ? 1440
+    : summary.date > today ? 0
+    : now.getHours() * 60 + now.getMinutes()
+  const asleepTotal = minutesAsleep(sleep)
+  const awakeTotal = 1440 - asleepTotal
+  const asleep = minutesAsleep(sleep, elapsed)
+  const awake = elapsed - asleep
+  const awakeShare = awakeTotal > 0 ? awake / awakeTotal : 0
+
+  // Everyday movement = non-walking part (by routine) + walking (logged steps,
+  // or the routine's typical steps when none are logged).
+  const typicalWalk = caloriesFromSteps(routine.typicalSteps, weightKg)
+  const nonWalking = Math.max(0, bmr * routine.share - typicalWalk)
+  const dailyLifeFromSteps = summary.steps > 0
+  const walking = dailyLifeFromSteps ? caloriesFromSteps(summary.steps, weightKg) : typicalWalk * awakeShare
+
+  const eaten = Math.round(summary.caloriesConsumed)
+  const digestion = Math.round(eaten * DIGESTION_SHARE)
+  const workouts = Math.round(summary.workouts
+    .filter((w) => !w.inProgress)
+    .reduce((t, w) => t + w.caloriesBurned, 0))
+  const sleepKcal = Math.round(perMinute * SLEEP_RATE * asleep)
+  const resting = Math.round(perMinute * awake)
+  const dailyLife = Math.round(nonWalking * awakeShare + walking)
+  const total = sleepKcal + resting + dailyLife + digestion + workouts
+
+  const fullDayBurn = Math.round(
+    perMinute * SLEEP_RATE * asleepTotal + perMinute * awakeTotal
+    + nonWalking + (dailyLifeFromSteps ? walking : typicalWalk)
+    + digestion + workouts,
+  )
+
+  return {
+    eaten,
+    burned: { sleep: sleepKcal, resting, dailyLife, dailyLifeFromSteps, digestion, workouts, total },
+    net: eaten - total,
+    fullDayBurn,
+    dayFraction: elapsed / 1440,
+    sleepHours: Math.round((asleepTotal / 60) * 10) / 10,
+  }
 }
 
 // ── Aggregates & trends ─────────────────────────────────────────────────────

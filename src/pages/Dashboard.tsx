@@ -10,7 +10,7 @@ import { useNavigate } from 'react-router-dom'
 import { useStore, selectDailySummary } from '@/store/useStore'
 import { useLogSheets } from '@/hooks/useLogSheets'
 import {
-  CALORIE_RING_GRADIENT, Card, EstimateNote, ProgressBar, ProgressRing,
+  Card, EstimateNote, ProgressBar,
   SectionTitle, StatTile,
 } from '@/components/ui'
 import {
@@ -25,6 +25,7 @@ import { greeting, lastNDays, today } from '@/utils/date'
 import { buildContext, generateDailySuggestion } from '@/services/suggestions'
 import { UsualMealStrip, useMealShortcut } from '@/components/UsualMeal'
 import { NutrientExtras } from '@/components/NutrientExtras'
+import { EnergyBalanceCard } from '@/components/EnergyBalanceCard'
 import { CoachCard, useCoachFeed } from '@/components/Coach'
 import type { MealType } from '@/types'
 
@@ -58,8 +59,6 @@ export function Dashboard() {
   })), [summary, profile, recentAvgCalories, recentAvgSteps, streak])
 
   const macros = calculateMacroProgress(summary.macros, summary.macroTargets)
-  const ratio = summary.calorieTarget > 0 ? summary.caloriesConsumed / summary.calorieTarget : 0
-  const overTarget = summary.remaining < 0
   const unit = profile.units.weight
 
   return (
@@ -84,26 +83,20 @@ export function Dashboard() {
           On a phone the two columns simply stack in this order. */}
       <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:gap-6 lg:items-start">
         <div>
-      {/* ── Calorie headline ── */}
-      <Card className="mb-3 flex flex-col items-center pt-5 pb-4">
-        <ProgressRing value={ratio} gradient={CALORIE_RING_GRADIENT}>
-          <span className="text-[34px] font-bold tabular-nums leading-none">
-            {summary.caloriesConsumed.toLocaleString()}
-          </span>
-          <span className="text-[12.5px] text-muted mt-1">
-            of {summary.calorieTarget.toLocaleString()} kcal
-          </span>
-          <span
-            className={`text-[12px] font-semibold mt-2 px-2.5 py-1 rounded-full
-              ${overTarget ? 'bg-burn/15 text-burn' : 'bg-brand/12 text-brand'}`}
-          >
-            {overTarget
-              ? `${Math.abs(summary.remaining).toLocaleString()} over`
-              : `${summary.remaining.toLocaleString()} left`}
-          </span>
-        </ProgressRing>
+      {/* ── Headline: net calories (eaten − burned), with both sides below ── */}
+      <EnergyBalanceCard
+        summary={summary}
+        profile={profile}
+        isToday
+        onOpenTrend={() => navigate('/analytics?focus=balance')}
+        onAddSteps={() => openSteps(date)}
+        onEditRoutine={() => navigate('/settings/personal')}
+      />
 
-        <div className="grid grid-cols-3 w-full mt-4 pt-4 border-t border-line/70">
+      {/* ── Macros and other nutrients ── */}
+      <Card className="mb-3">
+        <h2 className="text-[15px] font-semibold mb-3">Nutrients</h2>
+        <div className="grid grid-cols-3">
           {macros.map((m) => (
             <div key={m.key} className="px-2 text-center">
               <div className="flex items-baseline justify-center gap-1">
@@ -149,7 +142,7 @@ export function Dashboard() {
       <div className="grid grid-cols-2 gap-2.5 mb-3">
         <StatTile
           icon={<FlameIcon size={15} />} accent="rgb(var(--c-burn))"
-          label="Burned" value={`${summary.caloriesBurned.toLocaleString()}`}
+          label="Active burn" value={`${summary.caloriesBurned.toLocaleString()}`}
           sub={summary.workouts.length > 0 ? 'Workout + steps (est.)' : 'From steps (est.)'}
         />
         <StatTile
