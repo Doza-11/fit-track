@@ -16,6 +16,21 @@ describe('food search', () => {
     expect(names('puran')).toContain('Puran Poli')
   })
 
+  it('finds the Gujarati, South Indian, Punjabi and packaged additions by everyday names', () => {
+    expect(names('dal bati')).toContain('Dal Bati Churma (plate)')
+    expect(names('magaj')).toContain('Magaj / Magas (besan barfi)')
+    expect(names('sukhdi')).toContain('Sukhdi / Gol Papdi')
+    expect(names('pani puri')).toContain('Pani Puri / Golgappa')
+    expect(names('golgappa')).toContain('Pani Puri / Golgappa')
+    expect(names('bhungra')).toContain('Bateta Bhungra (Aloo Bhungla)')
+    expect(names('dhokla', 6)).toEqual(expect.arrayContaining(['Dhokla', 'Khaman Dhokla', 'Rava Dhokla']))
+    expect(names('dosa', 12)).toEqual(expect.arrayContaining(['Mysore Masala Dosa', 'Neer Dosa', 'Paper Dosa']))
+    expect(names('chole', 6)).toContain('Chole Bhature (plate)')
+    expect(names('yogabar', 6)).toEqual(expect.arrayContaining(['Yogabar Protein Muesli', 'Yogabar Protein Bar']))
+    expect(names('lay', 6)).toContain('Lay\'s India\'s Magic Masala')
+    expect(names('britannia', 6)).toContain('Bourbon Biscuits')
+  })
+
   it('ranks an exact name first', () => {
     expect(foodRepo.search('Thepla')[0].name).toBe('Thepla')
     expect(foodRepo.search('Modak')[0].name).toBe('Modak')
